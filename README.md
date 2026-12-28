@@ -46,18 +46,14 @@ Fatorial de 5 = 120
 
 ## Como usar
 
-Você precisa do Java 21 ou mais novo e do Maven. Os comandos são os mesmos no Windows, no Linux e no macOS.
+Você precisa do Java 21 ou mais novo. Os comandos são os mesmos no Windows, no Linux e no macOS.
 
-1. Gere o executável:
+1. Baixe o `av3-java-compiler-1.0.0.jar` na [página da versão mais recente](https://github.com/caiquemiranda/av3-java-compiler/releases/latest).
 
-   ```
-   mvn clean package
-   ```
-
-2. Compile um programa AV3:
+2. Na mesma pasta, salve o [`factorial.av3`](examples/factorial.av3) e compile:
 
    ```
-   java -jar target/av3-java-compiler-1.0-SNAPSHOT.jar examples/factorial.av3
+   java -jar av3-java-compiler-1.0.0.jar factorial.av3
    ```
 
 3. Execute o Java gerado:
@@ -121,6 +117,16 @@ Uma variável declarada sem valor começa em `0`, `0.0` ou `false`. Cada `printf
 7. `||`
 
 AV3 não tem funções, vetores nem variáveis de texto.
+
+## Gerar o executável
+
+Com o Maven instalado, rode na pasta do projeto:
+
+```
+mvn clean package
+```
+
+O arquivo é criado em `target/av3-java-compiler-1.0-SNAPSHOT.jar`.
 
 ## Testes
 
