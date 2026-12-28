@@ -1,0 +1,12 @@
+// Calcula o fatorial de um número digitado
+int n;
+int fatorial = 1;
+
+printf("Digite um numero:");
+scanf(n);
+
+for (int i = 2; i <= n; i = i + 1) {
+    fatorial = fatorial * i;
+}
+
+printf("Fatorial de ", n, " = ", fatorial);
