@@ -4,13 +4,13 @@ Um analisador léxico, sintático e compilador baseado em ANTLR para a linguagem
 
 ## Grupo
 
-| Participantes                    | RA          |
-| -------------------------------- | ----------- |
-| Gabriel Henrique de Santos Sousa | 12523218344 |
-| Mariana Selene Fidelis da Silva  | 323210602   |
-| Caique da Silva Miranda Santos   | 12723216257 |
-| Sergio Sacramento Souza Junior   | 12725156371 |
-| Ewerton Vinicius Turco           | 122522517   |
+| Participantes                    |
+| -------------------------------- |
+| Gabriel Henrique de Santos Sousa |
+| Mariana Selene Fidelis da Silva  |
+| Caique da Silva Miranda Santos   |
+| Sergio Sacramento Souza Junior   |
+| Ewerton Vinicius Turco           |
 
 **Link do Projeto no GitHub:** https://github.com/caiquemiranda/av3-java-compiler
 
