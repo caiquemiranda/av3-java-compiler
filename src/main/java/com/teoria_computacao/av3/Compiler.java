@@ -2,14 +2,18 @@ package com.teoria_computacao.av3;
 
 import com.teoria_computacao.av3.parser.Av3Lexer;
 import com.teoria_computacao.av3.parser.Av3Parser;
+import org.antlr.v4.runtime.BaseErrorListener;
 import org.antlr.v4.runtime.CharStream;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.RecognitionException;
+import org.antlr.v4.runtime.Recognizer;
 import org.antlr.v4.runtime.tree.ParseTree;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * This is the main "Orchestrator" for the compiler.
@@ -96,7 +100,8 @@ public class Compiler {
             // This catch is for Files.readString()
             System.err.println("ERROR: Could not read file: " + (args.length > 0 ? args[0] : ""));
             e.printStackTrace();
-            return; // Stop execution
+            System.exit(1); // Stop execution
+            return;
         }
 
         System.out.println("--- 1. SOURCE CODE (AV3) ---");
@@ -107,17 +112,11 @@ public class Compiler {
         try {
             // STEP 1 & 2: Lexical and Syntax Analysis
             System.out.println("--- 2. Lexical and Syntax Analysis ---");
-            CharStream input = CharStreams.fromString(code);
-            Av3Lexer lexer = new Av3Lexer(input);
-            CommonTokenStream tokens = new CommonTokenStream(lexer);
-            Av3Parser parser = new Av3Parser(tokens);
+            ParseTree tree = parse(code);
 
-            // Get the "tree" (AST)
-            ParseTree tree = parser.prog();
-
-            if (parser.getNumberOfSyntaxErrors() > 0) {
+            if (tree == null) {
                 System.out.println("SYNTAX ERRORS FOUND. Compilation halted.");
-                return; // Stop if syntax is wrong
+                System.exit(1); // Stop if syntax is wrong
             }
             System.out.println("Syntax Analysis OK!");
             System.out.println("----------------------------------------\n");
@@ -130,7 +129,7 @@ public class Compiler {
             if (analyzer.hasErrors()) {
                 System.out.println("SEMANTIC ERRORS FOUND. Code generation cancelled.");
                 analyzer.printErrors(); // Show the errors found by the "checker"
-                return; // Stop if semantics are wrong
+                System.exit(1); // Stop if semantics are wrong
             }
             System.out.println("Semantic Analysis OK!");
             System.out.println("----------------------------------------\n");
@@ -170,6 +169,7 @@ public class Compiler {
             } catch (IOException e) {
                 System.err.println("ERROR: Could not write file to disk!");
                 e.printStackTrace();
+                System.exit(1);
             }
 
             System.out.println("----------------------------------------\n");
@@ -178,6 +178,32 @@ public class Compiler {
         } catch (Exception e) {
             System.err.println("COMPILATION FAILED: An unexpected error occurred.");
             e.printStackTrace();
+            System.exit(1);
         }
+    }
+
+    /**
+     * Runs the lexical and syntax analysis.
+     *
+     * @return the parse tree, or null if there was any error in either phase
+     */
+    public static ParseTree parse(String code) {
+        AtomicInteger errors = new AtomicInteger();
+        BaseErrorListener counter = new BaseErrorListener() {
+            @Override
+            public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line,
+                                    int column, String message, RecognitionException e) {
+                errors.incrementAndGet();
+            }
+        };
+
+        CharStream input = CharStreams.fromString(code);
+        Av3Lexer lexer = new Av3Lexer(input);
+        lexer.addErrorListener(counter);
+        Av3Parser parser = new Av3Parser(new CommonTokenStream(lexer));
+        parser.addErrorListener(counter);
+
+        ParseTree tree = parser.prog();
+        return errors.get() == 0 ? tree : null;
     }
 }

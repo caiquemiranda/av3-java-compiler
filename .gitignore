@@ -1,3 +1,4 @@
 # Gerados pela compilacao
 bin/
 target/
+ProgramaGerado*.java

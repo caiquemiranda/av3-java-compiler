@@ -2,8 +2,16 @@ package com.teoria_computacao.av3;
 
 import com.teoria_computacao.av3.parser.Av3BaseVisitor;
 import com.teoria_computacao.av3.parser.Av3Parser;
+import org.antlr.v4.runtime.ParserRuleContext;
+import org.antlr.v4.runtime.tree.ParseTree;
+
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import javax.lang.model.SourceVersion;
 
 /**
  * Code Generator - Updated to re-populate Symbol Table locally
@@ -13,7 +21,8 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
 
     private final SymbolTable symbolTable;
     private StringBuilder mainBody;
-    private StringBuilder declarations;
+    // AV3 name -> Java name, one map per open scope
+    private final Deque<Map<String, String>> javaNames = new ArrayDeque<>();
     private StringBuilder setup;
 
     public CodeGenerator(SymbolTable symbolTable) {
@@ -22,7 +31,7 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
         this.symbolTable = symbolTable;
 
         this.mainBody = new StringBuilder();
-        this.declarations = new StringBuilder();
+        this.javaNames.push(new HashMap<>());
         this.setup = new StringBuilder();
 
         this.setup.append("\t\t// Setup for keyboard input (scanf)\n");
@@ -33,7 +42,6 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
         return "public class ProgramaGerado {\n" +
                 "\tpublic static void main(String[] args) {\n\n" +
                 setup.toString() +
-                declarations.toString() + "\n" +
                 mainBody.toString() + "\n" +
                 "\t\t// Close the scanner at the end\n" +
                 "\t\tscanner.close();\n" +
@@ -43,39 +51,76 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
 
     @Override
     public String visitProg(Av3Parser.ProgContext ctx) {
-        for (Av3Parser.DeclarationContext decl : ctx.declaration()) {
-            visit(decl);
-        }
-        for (Av3Parser.StatementContext stmt : ctx.statement()) {
-            String stmtCode = visit(stmt);
-            if (stmtCode != null) {
-                mainBody.append("\t\t" + stmtCode + "\n");
+        // Source order matters: a declaration may read a variable assigned before it
+        mainBody.append(indent(translateChildren(ctx), "\t\t"));
+        return null;
+    }
+
+    private String translateChildren(ParserRuleContext ctx) {
+        StringBuilder code = new StringBuilder();
+        for (ParseTree child : ctx.children) {
+            if (child instanceof Av3Parser.DeclarationContext || child instanceof Av3Parser.StatementContext) {
+                code.append(visit(child)).append("\n");
             }
         }
-        return null;
+        return code.toString();
+    }
+
+    private static String indent(String code, String prefix) {
+        return code.replaceAll("(?m)^(?=.)", prefix);
     }
 
     // --- register variables in SymbolTable ---
 
     @Override
     public String visitVarDecl(Av3Parser.VarDeclContext ctx) {
-        String typeStr = translateType(ctx.type());
-        String id = ctx.ID().getText();
-        Type type = getTypeFromStr(typeStr);
-        symbolTable.declare(new Symbol(id, type, 0, 0));
-        declarations.append("\t\t" + typeStr + " " + id + ";\n");
-        return null;
+        return declare(ctx.type(), ctx.ID().getText(), null) + ";";
     }
 
     @Override
     public String visitVarInitDecl(Av3Parser.VarInitDeclContext ctx) {
-        String typeStr = translateType(ctx.type());
-        String id = ctx.ID().getText();
-        Type type = getTypeFromStr(typeStr);
-        symbolTable.declare(new Symbol(id, type, 0, 0));
-        String expr = visit(ctx.expression());
-        declarations.append("\t\t" + typeStr + " " + id + " = " + expr + ";\n");
-        return null;
+        return declare(ctx.type(), ctx.ID().getText(), visit(ctx.expression())) + ";";
+    }
+
+    /** Registers the variable and returns its Java declaration, without the semicolon. */
+    private String declare(Av3Parser.TypeContext typeCtx, String id, String value) {
+        String typeStr = translateType(typeCtx);
+        symbolTable.declare(new Symbol(id, getTypeFromStr(typeStr), 0, 0));
+
+        // Java forbids reserved words and shadowing a local variable, but AV3 allows both
+        String javaName = id;
+        for (int i = 2; isTaken(javaName); i++) {
+            javaName = id + "_" + i;
+        }
+        javaNames.peek().put(id, javaName);
+
+        // Java rejects reading a variable that was never assigned
+        if (value == null) {
+            value = typeStr.equals("boolean") ? "false" : typeStr.equals("double") ? "0.0" : "0";
+        }
+        return typeStr + " " + javaName + " = " + value;
+    }
+
+    private boolean isTaken(String name) {
+        return SourceVersion.isKeyword(name) || name.equals("scanner") || name.equals("args")
+                || javaNames.stream().anyMatch(scope -> scope.containsValue(name));
+    }
+
+    private String javaName(String id) {
+        for (Map<String, String> scope : javaNames) {
+            if (scope.containsKey(id)) return scope.get(id);
+        }
+        return id;
+    }
+
+    private void enterScope() {
+        symbolTable.enterScope();
+        javaNames.push(new HashMap<>());
+    }
+
+    private void exitScope() {
+        symbolTable.exitScope();
+        javaNames.pop();
     }
     // Helper to convert Java type string back to Enum Type
     private Type getTypeFromStr(String typeStr) {
@@ -120,10 +165,12 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
 
     @Override
     public String visitStmtFor(Av3Parser.StmtForContext ctx) {
+        enterScope();
         String init = visit(ctx.forInit());
         String cond = visit(ctx.expression());
         String update = visit(ctx.forUpdate());
         String body = visit(ctx.statement());
+        exitScope();
         return "for (" + init + "; " + cond + "; " + update + ") " + body;
     }
 
@@ -136,24 +183,20 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
     @Override
     public String visitStmtScanf(Av3Parser.StmtScanfContext ctx) {
         String varName = ctx.ID().getText();
-
-        // Now this lookup should work because we re-registered the vars
         Symbol symbol = symbolTable.lookup(varName);
-
         if (symbol == null) {
-            // Fallback: if still not found, assume int or try to guess?
-            // Ideally this shouldn't happen if declared globally.
-            return "// CODEGEN ERROR: Symbol '" + varName + "' not found!";
-        } else if (symbol.getType() == Type.INT) {
-            // Added .nextLine() to consume the newline character left by nextInt
-            return varName + " = scanner.nextInt();\nscanner.nextLine();";
-        } else if (symbol.getType() == Type.DOUBLE) {
-            return varName + " = scanner.nextDouble();\nscanner.nextLine();";
-        } else if (symbol.getType() == Type.BOOL) {
-            return varName + " = scanner.nextBoolean();\nscanner.nextLine();";
-        } else {
-            return "// CODEGEN ERROR: Cannot scanf type " + symbol.getType();
+            throw new IllegalStateException("Symbol '" + varName + "' not found");
         }
+
+        // Reads the whole line, so a leftover newline never affects the next scanf
+        String line = "scanner.nextLine().trim()";
+        String value = switch (symbol.getType()) {
+            case INT -> "Integer.parseInt(" + line + ")";
+            case DOUBLE -> "Double.parseDouble(" + line + ")";
+            case BOOL -> "Boolean.parseBoolean(" + line + ")";
+            default -> throw new IllegalStateException("Cannot scanf type " + symbol.getType());
+        };
+        return javaName(varName) + " = " + value + ";";
     }
 
     @Override
@@ -163,44 +206,29 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
 
     @Override
     public String visitBlock(Av3Parser.BlockContext ctx) {
-        StringBuilder blockBody = new StringBuilder("{\n");
-
-        for (Av3Parser.StatementContext stmt : ctx.statement()) {
-            String stmtCode = visit(stmt);
-            blockBody.append("\t\t\t" + stmtCode + "\n");
-        }
-        blockBody.append("\t\t}");
-        return blockBody.toString();
+        enterScope();
+        String body = indent(translateChildren(ctx), "\t");
+        exitScope();
+        return "{\n" + body + "}";
     }
 
     // --- FOR-LOOP PARTS ---
 
     @Override
     public String visitForVarDecl(Av3Parser.ForVarDeclContext ctx) {
-        // We also register loop variables!
-        String typeStr = translateType(ctx.type());
-        String id = ctx.ID().getText();
-        Type type = getTypeFromStr(typeStr);
-        symbolTable.declare(new Symbol(id, type, 0, 0));
-
-        return typeStr + " " + id;
+        return declare(ctx.type(), ctx.ID().getText(), null);
     }
 
     @Override
     public String visitForInitDecl(Av3Parser.ForInitDeclContext ctx) {
-        String typeStr = translateType(ctx.type());
-        String id = ctx.ID().getText();
-        Type type = getTypeFromStr(typeStr);
-        symbolTable.declare(new Symbol(id, type, 0, 0));
-
-        return typeStr + " " + id + " = " + visit(ctx.expression());
+        return declare(ctx.type(), ctx.ID().getText(), visit(ctx.expression()));
     }
 
     // --- EXPRESSIONS ---
 
     @Override
     public String visitAssignment(Av3Parser.AssignmentContext ctx) {
-        return ctx.ID().getText() + " = " + visit(ctx.expression());
+        return javaName(ctx.ID().getText()) + " = " + visit(ctx.expression());
     }
 
     @Override
@@ -212,67 +240,58 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
         for (Av3Parser.ExpressionContext exprCtx : ctx.expression()) {
             args.add(visit(exprCtx));
         }
+        if (args.size() == 1) return args.get(0);
+
+        // Each argument is printed on its own: "n: " + (a + b), never "n: " + a + b
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (!arg.startsWith("\"") && !arg.matches("[\\w.]+")) {
+                args.set(i, "(" + arg + ")");
+            }
+        }
+        if (!args.get(0).startsWith("\"")) args.add(0, "\"\"");
         return String.join(" + ", args);
     }
 
     // --- PRECEDENCE ---
 
+    /** Joins every operand and operator of a chain such as a + b - c. */
+    private String joinOperands(ParserRuleContext ctx) {
+        List<String> parts = new ArrayList<>();
+        for (ParseTree child : ctx.children) {
+            parts.add(child instanceof ParserRuleContext ? visit(child) : child.getText());
+        }
+        return String.join(" ", parts);
+    }
+
     @Override
     public String visitOrExpression(Av3Parser.OrExpressionContext ctx) {
-        if (ctx.andExpression().size() == 1) return visit(ctx.andExpression(0));
-        String left = visit(ctx.andExpression(0));
-        for(int i = 1; i < ctx.andExpression().size(); i++) {
-            String right = visit(ctx.andExpression(i));
-            left = left + " || " + right;
-        }
-        return left;
+        return joinOperands(ctx);
     }
 
     @Override
     public String visitAndExpression(Av3Parser.AndExpressionContext ctx) {
-        if (ctx.eqExpression().size() == 1) return visit(ctx.eqExpression(0));
-        String left = visit(ctx.eqExpression(0));
-        for(int i = 1; i < ctx.eqExpression().size(); i++) {
-            String right = visit(ctx.eqExpression(i));
-            left = left + " && " + right;
-        }
-        return left;
+        return joinOperands(ctx);
     }
 
     @Override
     public String visitEqExpression(Av3Parser.EqExpressionContext ctx) {
-        if (ctx.relExpression().size() == 1) return visit(ctx.relExpression(0));
-        String left = visit(ctx.relExpression(0));
-        String op = ctx.getChild(1).getText();
-        String right = visit(ctx.relExpression(1));
-        return left + " " + op + " " + right;
+        return joinOperands(ctx);
     }
 
     @Override
     public String visitRelExpression(Av3Parser.RelExpressionContext ctx) {
-        if (ctx.addExpression().size() == 1) return visit(ctx.addExpression(0));
-        String left = visit(ctx.addExpression(0));
-        String op = ctx.getChild(1).getText();
-        String right = visit(ctx.addExpression(1));
-        return left + " " + op + " " + right;
+        return joinOperands(ctx);
     }
 
     @Override
     public String visitAddExpression(Av3Parser.AddExpressionContext ctx) {
-        if (ctx.mulExpression().size() == 1) return visit(ctx.mulExpression(0));
-        String left = visit(ctx.mulExpression(0));
-        String op = ctx.getChild(1).getText();
-        String right = visit(ctx.mulExpression(1));
-        return left + " " + op + " " + right;
+        return joinOperands(ctx);
     }
 
     @Override
     public String visitMulExpression(Av3Parser.MulExpressionContext ctx) {
-        if (ctx.unaryExpression().size() == 1) return visit(ctx.unaryExpression(0));
-        String left = visit(ctx.unaryExpression(0));
-        String op = ctx.getChild(1).getText();
-        String right = visit(ctx.unaryExpression(1));
-        return left + " " + op + " " + right;
+        return joinOperands(ctx);
     }
 
     @Override
@@ -280,18 +299,21 @@ public class CodeGenerator extends Av3BaseVisitor<String> {
         if (ctx.primary() != null) return visit(ctx.primary());
         String op = ctx.getChild(0).getText();
         String expr = visit(ctx.unaryExpression());
-        return op + expr;
+        // -(-x), because --x would be a decrement in Java
+        return expr.startsWith(op) ? op + "(" + expr + ")" : op + expr;
     }
 
     @Override
     public String visitPrimary(Av3Parser.PrimaryContext ctx) {
         if (ctx.literal() != null) return visit(ctx.literal());
-        if (ctx.ID() != null) return ctx.ID().getText();
+        if (ctx.ID() != null) return javaName(ctx.ID().getText());
         return "(" + visit(ctx.expression()) + ")";
     }
 
     @Override
     public String visitLiteral(Av3Parser.LiteralContext ctx) {
+        // Java would read 010 as octal
+        if (ctx.INT_LIT() != null) return ctx.getText().replaceFirst("^0+(?=\\d)", "");
         return ctx.getText();
     }
 

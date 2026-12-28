@@ -1,5 +1,4 @@
 import org.antlr.v4.runtime.*;
-import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.antlr.v4.runtime.tree.*;
 import org.junit.jupiter.api.*;
 import com.teoria_computacao.av3.parser.Av3Lexer;
@@ -23,11 +22,8 @@ public class ParserTest {
     }
 
     protected void parseFail(String code) {
-        try {
-            buildParser(code).prog();
-            throw new AssertionError("Entrada inválida");
-        } catch (ParseCancellationException expected) {
-        }
+        // O erro sai daqui para que o assertThrows de cada teste possa verificá-lo
+        buildParser(code).prog();
     }
 
 }
